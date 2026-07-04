@@ -1,0 +1,116 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: vulnmosaic-postgres
+    environment:
+      POSTGRES_USER: vulnmosaic
+      POSTGRES_PASSWORD: vulnmosaic_dev_password
+      POSTGRES_DB: vulnmosaic
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./src/db/migrations:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vulnmosaic"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: vulnmosaic-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vulnmosaic-api
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DATABASE_URL: postgresql://vulnmosaic:vulnmosaic_dev_password@postgres:5432/vulnmosaic
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: vulnmosaic_dev_jwt_secret_change_in_production
+      API_KEY_SECRET: vulnmosaic_dev_api_key_secret
+      GITHUB_ADVISORY_TOKEN: ${GITHUB_ADVISORY_TOKEN:-}
+      NPM_AUDIT_API_KEY: ${NPM_AUDIT_API_KEY:-}
+      PYPI_API_KEY: ${PYPI_API_KEY:-}
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+    command: npm run dev:server
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vulnmosaic-worker
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://vulnmosaic:vulnmosaic_dev_password@postgres:5432/vulnmosaic
+      REDIS_URL: redis://redis:6379
+      GITHUB_ADVISORY_TOKEN: ${GITHUB_ADVISORY_TOKEN:-}
+      NPM_AUDIT_API_KEY: ${NPM_AUDIT_API_KEY:-}
+      PYPI_API_KEY: ${PYPI_API_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+    command: npm run worker
+
+  ml:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: vulnmosaic-ml
+    environment:
+      NODE_ENV: development
+      DATABASE_URL: postgresql://vulnmosaic:vulnmosaic_dev_password@postgres:5432/vulnmosaic
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./src:/app/src
+    command: npm run ml
+
+  client:
+    build:
+      context: ./client
+      dockerfile: Dockerfile
+    container_name: vulnmosaic-client
+    environment:
+      VITE_API_URL: http://localhost:3000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./client:/app
+      - /app/node_modules
+    command: npm run dev
+
+volumes:
+  postgres_data:
+  redis_data:
